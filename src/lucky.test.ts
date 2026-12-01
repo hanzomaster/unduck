@@ -7,7 +7,7 @@ import { resolveRedirect } from "./resolve.ts";
 
 const table = [
   "",
-  "!\tduckduckgo.com\thttps://duckduckgo.com/?q=%5C{{{s}}}",
+  "!\tduckduckgo.com\thttps://duckduckgo.com/?q=!ducky%20{{{s}}}",
   "g\twww.google.com\thttps://www.google.com/search?q={{{s}}}",
   "gh\tgithub.com\thttps://github.com/search?q={{{s}}}",
   "",
@@ -15,9 +15,9 @@ const table = [
 const resolve = (query: string) => resolveRedirect(query, "g", table, true);
 
 test("a lone ! opens the first result", () => {
-  assert.equal(resolve("! youtube"), "https://duckduckgo.com/?q=%5Cyoutube");
-  assert.equal(resolve("tailwind flex wrap !"), "https://duckduckgo.com/?q=%5Ctailwind%20flex%20wrap");
-  assert.equal(resolve("t3 ! chat"), "https://duckduckgo.com/?q=%5Ct3%20chat");
+  assert.equal(resolve("! youtube"), "https://duckduckgo.com/?q=!ducky%20youtube");
+  assert.equal(resolve("tailwind flex wrap !"), "https://duckduckgo.com/?q=!ducky%20tailwind%20flex%20wrap");
+  assert.equal(resolve("t3 ! chat"), "https://duckduckgo.com/?q=!ducky%20t3%20chat");
 });
 
 test("a lone ! without a search opens the site", () => {
