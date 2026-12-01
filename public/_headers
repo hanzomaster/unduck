@@ -1,0 +1,4 @@
+# Cloudflare static assets headers. Without a referrer, DuckDuckGo !ducky jumps
+# straight to the first result instead of stopping on its results page.
+/*
+  Referrer-Policy: no-referrer
