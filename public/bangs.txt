@@ -1,5 +1,5 @@
 
-!	duckduckgo.com	https://duckduckgo.com/?q=%5C{{{s}}}
+!	duckduckgo.com	https://duckduckgo.com/?q=!ducky%20{{{s}}}
 t3	www.t3.chat	https://www.t3.chat/new?q={{{s}}}
 npmx	npmx.dev	https://npmx.dev/search?q={{{s}}}
 g	www.google.com	https://www.google.com/search?q={{{s}}}
