@@ -19,8 +19,9 @@ function findBang(table: string, trigger: string) {
  */
 export function resolveRedirect(query: string, defaultTrigger: string, table: string, isComplete: boolean) {
   // The first `!bang` that is a separate word. `Wacatac.B!ml` is not a bang.
-  const match = query.match(/(?:^|\s)!(\S+)/);
-  const bang = match && findBang(table, match[1].toLowerCase());
+  // A lone `!` ("! youtube") is the bang with trigger `!`: open the first result.
+  const match = query.match(/(?:^|\s)!(\S*)/);
+  const bang = match && findBang(table, match[1].toLowerCase() || "!");
   if (match && !bang && !isComplete) return undefined;
 
   // An unknown bang stays in the query: `css !important` is a search for both words.
