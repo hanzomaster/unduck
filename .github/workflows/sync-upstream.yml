@@ -1,0 +1,229 @@
+# Đồng bộ fork với repo gốc (T3-Content/unduck).
+#
+# Mỗi tuần (hoặc chạy tay): lấy upstream/main, merge vào nhánh sync/upstream (tạo từ main của fork),
+# chạy `pnpm build` + `pnpm test`, rồi mở (hoặc cập nhật) PR sync/upstream -> main.
+#
+# - public/bangs.txt là file sinh ra bởi `pnpm sync-bangs`, không merge tay: nếu nó xung đột, hoặc
+#   upstream đổi bangs.txt / scripts/custom-bangs.json, workflow sẽ sinh lại file này.
+# - pnpm-lock.yaml xung đột thì lấy bản upstream rồi `pnpm install` để cập nhật lại theo package.json.
+# - Xung đột ở file khác: không push code lỗi. Lần chạy sẽ fail (GitHub gửi email), ghi danh sách
+#   file xung đột + lệnh merge tay vào Summary, và mở/cập nhật issue nếu repo bật Issues.
+#
+# Cần bật: Settings > Actions > General > Workflow permissions >
+#   "Allow GitHub Actions to create and approve pull requests".
+name: Sync upstream
+
+on:
+  schedule:
+    - cron: "0 1 * * 1" # 08:00 thứ Hai, giờ Việt Nam
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_REPO: T3-Content/unduck
+  UPSTREAM_BRANCH: main
+  BASE_BRANCH: main
+  SYNC_BRANCH: sync/upstream
+  GH_TOKEN: ${{ github.token }}
+  # gh ưu tiên remote tên "upstream", nên phải chỉ rõ repo của fork.
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  sync:
+    if: github.repository != 'T3-Content/unduck'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.BASE_BRANCH }}
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Merge upstream
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git remote add upstream "https://github.com/${UPSTREAM_REPO}.git"
+          git fetch --no-tags upstream "$UPSTREAM_BRANCH"
+          UPSTREAM_SHA=$(git rev-parse FETCH_HEAD)
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          if git merge-base --is-ancestor "$UPSTREAM_SHA" HEAD; then
+            echo "Fork đã chứa upstream ${UPSTREAM_SHA:0:7}, không có gì để đồng bộ."
+            echo "status=up-to-date" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git checkout -B "$SYNC_BRANCH"
+          BASE_SHA=$(git rev-parse HEAD)
+
+          # Upstream có đổi dữ liệu bang không? Nếu có thì sinh lại bangs.txt sau khi merge.
+          REGEN=false
+          if git diff --quiet "$(git merge-base HEAD "$UPSTREAM_SHA")" "$UPSTREAM_SHA" -- public/bangs.txt scripts/custom-bangs.json; then :; else REGEN=true; fi
+
+          if git merge --no-ff --no-edit -m "Merge upstream ${UPSTREAM_REPO}@${UPSTREAM_SHA:0:7}" "$UPSTREAM_SHA"; then
+            MERGED_CLEAN=true
+          else
+            MERGED_CLEAN=false
+            CONFLICTS=$(git diff --name-only --diff-filter=U)
+            echo "Xung đột: $CONFLICTS"
+            UNRESOLVED=""
+            for f in $CONFLICTS; do
+              case "$f" in
+                public/bangs.txt) git checkout --theirs -- "$f"; git add "$f"; REGEN=true ;;
+                pnpm-lock.yaml)   git checkout --theirs -- "$f"; git add "$f"; echo LOCK=1 >> /tmp/sync-flags ;;
+                *) UNRESOLVED="$UNRESOLVED $f" ;;
+              esac
+            done
+            if [ -n "$UNRESOLVED" ]; then
+              git merge --abort
+              {
+                echo "status=conflict"
+                echo "conflicts<<EOF"
+                for f in $UNRESOLVED; do echo "$f"; done
+                echo "EOF"
+              } >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          if [ -f /tmp/sync-flags ]; then
+            pnpm install --no-frozen-lockfile
+            git add pnpm-lock.yaml
+          fi
+          if [ "$REGEN" = true ]; then
+            pnpm sync-bangs
+            git add public/bangs.txt
+          fi
+
+          if [ "$MERGED_CLEAN" = false ]; then
+            git commit --no-edit
+          elif ! git diff --cached --quiet; then
+            git commit -m "Regenerate generated files after upstream merge"
+          fi
+
+          echo "status=merged" >> "$GITHUB_OUTPUT"
+          echo "regen=$REGEN" >> "$GITHUB_OUTPUT"
+          echo "base_sha=$BASE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Build & test
+        id: check
+        if: steps.merge.outputs.status == 'merged'
+        continue-on-error: true
+        run: |
+          set -o pipefail
+          pnpm install --frozen-lockfile
+          { pnpm build && pnpm test; } 2>&1 | tee /tmp/check.log
+
+      - name: Push branch & open PR
+        if: steps.merge.outputs.status == 'merged'
+        env:
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+          REGEN: ${{ steps.merge.outputs.regen }}
+          CHECK: ${{ steps.check.outcome }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          git push --force origin "HEAD:refs/heads/$SYNC_BRANCH"
+
+          if [ "$CHECK" = success ]; then
+            CHECK_LINE="✅ \`pnpm build\` và \`pnpm test\` đều qua."
+          else
+            CHECK_LINE="❌ \`pnpm build\` / \`pnpm test\` lỗi, xem log: $RUN_URL"
+          fi
+          REGEN_LINE=""
+          if [ "$REGEN" = true ]; then
+            REGEN_LINE="- \`public/bangs.txt\` đã được sinh lại bằng \`pnpm sync-bangs\` (không merge tay)."
+          fi
+          COMMITS=$(git log --oneline --no-merges "origin/$BASE_BRANCH..$UPSTREAM_SHA" | head -50 | sed 's/^/- /')
+
+          BODY=$(cat <<EOF
+          Đồng bộ với [\`$UPSTREAM_REPO\`](https://github.com/$UPSTREAM_REPO) tại \`${UPSTREAM_SHA:0:7}\`.
+
+          $CHECK_LINE
+          $REGEN_LINE
+
+          **Commit mới từ upstream:**
+          $COMMITS
+
+          _Tạo tự động bởi workflow [Sync upstream]($RUN_URL). Hãy dùng **Create a merge commit** (không squash) để giữ lịch sử upstream._
+          EOF
+          )
+
+          PR=$(gh pr list --head "$SYNC_BRANCH" --base "$BASE_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [ -n "$PR" ]; then
+            gh pr edit "$PR" --body "$BODY"
+            echo "Đã cập nhật PR #$PR"
+          else
+            DRAFT=""
+            [ "$CHECK" = success ] || DRAFT="--draft"
+            gh pr create --head "$SYNC_BRANCH" --base "$BASE_BRANCH" $DRAFT \
+              --title "Sync upstream ${UPSTREAM_REPO}@${UPSTREAM_SHA:0:7}" --body "$BODY"
+          fi
+
+      - name: Report conflicts
+        if: steps.merge.outputs.status == 'conflict'
+        env:
+          UPSTREAM_SHA: ${{ steps.merge.outputs.upstream_sha }}
+          CONFLICTS: ${{ steps.merge.outputs.conflicts }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          TITLE="Sync upstream: xung đột cần merge tay"
+          FILES=$(echo "$CONFLICTS" | sed 's/^/- `/; s/$/`/')
+          BODY=$(cat <<EOF
+          Merge \`$UPSTREAM_REPO@${UPSTREAM_SHA:0:7}\` vào \`$BASE_BRANCH\` bị xung đột ở:
+
+          $FILES
+
+          Merge tay:
+
+          \`\`\`sh
+          git remote add upstream https://github.com/$UPSTREAM_REPO.git  # nếu chưa có
+          git fetch upstream
+          git checkout -B $SYNC_BRANCH origin/$BASE_BRANCH
+          git merge upstream/$UPSTREAM_BRANCH
+          # sửa xung đột; với public/bangs.txt: git checkout --theirs public/bangs.txt && pnpm sync-bangs
+          pnpm build && pnpm test
+          git push -u origin $SYNC_BRANCH   # rồi mở PR vào $BASE_BRANCH
+          \`\`\`
+
+          _Lần chạy: ${RUN_URL}_
+          EOF
+          )
+
+          # Luôn ghi vào Summary của lần chạy.
+          { echo "## $TITLE"; echo; echo "$BODY"; } >> "$GITHUB_STEP_SUMMARY"
+
+          # Mở/cập nhật issue nếu repo bật Issues (fork mặc định tắt).
+          if [ "$(gh api "repos/$GH_REPO" --jq .has_issues)" = true ]; then
+            ISSUE=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')
+            if [ -n "$ISSUE" ]; then
+              gh issue comment "$ISSUE" --body "$BODY"
+            else
+              gh issue create --title "$TITLE" --body "$BODY"
+            fi
+          fi
+
+          # Cho lần chạy fail để GitHub gửi email thông báo.
+          echo "::error::Xung đột khi merge upstream, xem Summary của lần chạy."
+          exit 1
