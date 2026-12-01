@@ -7,7 +7,7 @@ import { resolveRedirect } from "./resolve.ts";
 
 const table = [
   "",
-  "!\twww.google.com\thttps://www.google.com/search?btnI=1&q={{{s}}}",
+  "!\tduckduckgo.com\thttps://duckduckgo.com/?q=%5C{{{s}}}",
   "g\twww.google.com\thttps://www.google.com/search?q={{{s}}}",
   "gh\tgithub.com\thttps://github.com/search?q={{{s}}}",
   "",
@@ -15,13 +15,13 @@ const table = [
 const resolve = (query: string) => resolveRedirect(query, "g", table, true);
 
 test("a lone ! opens the first result", () => {
-  assert.equal(resolve("! youtube"), "https://www.google.com/search?btnI=1&q=youtube");
-  assert.equal(resolve("tailwind flex wrap !"), "https://www.google.com/search?btnI=1&q=tailwind%20flex%20wrap");
-  assert.equal(resolve("t3 ! chat"), "https://www.google.com/search?btnI=1&q=t3%20chat");
+  assert.equal(resolve("! youtube"), "https://duckduckgo.com/?q=%5Cyoutube");
+  assert.equal(resolve("tailwind flex wrap !"), "https://duckduckgo.com/?q=%5Ctailwind%20flex%20wrap");
+  assert.equal(resolve("t3 ! chat"), "https://duckduckgo.com/?q=%5Ct3%20chat");
 });
 
 test("a lone ! without a search opens the site", () => {
-  assert.equal(resolve("!"), "https://www.google.com");
+  assert.equal(resolve("!"), "https://duckduckgo.com");
 });
 
 test("other bangs and ! inside words are unchanged", () => {
