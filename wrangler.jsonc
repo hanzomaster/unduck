@@ -1,0 +1,11 @@
+// Deploys the static build (dist/) to Cloudflare Workers.
+// Kept as its own file so syncing with upstream never conflicts.
+{
+  "name": "unduck",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  },
+  // Each deploy attaches this hostname; Cloudflare creates the DNS record and certificate.
+  "routes": [{ "pattern": "unduck.hanzomaster.dev", "custom_domain": true }]
+}
